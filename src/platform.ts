@@ -11,7 +11,7 @@
  * 3. MAP: every smoke or CO alarm becomes a HomeKit accessory: a Smoke
  *    Sensor on smoke models, a Carbon Monoxide Sensor on CO models, and
  *    Air Quality, Temperature and Humidity Sensors on models with an
- *    indoor air quality sensor (COPD-WF/AQ). Other Kidde devices (water
+ *    indoor air quality sensor (COPDLQW). Other Kidde devices (water
  *    leak sensors) are skipped.
  * 4. PUSH: each accessory recomputes its characteristics from the new
  *    document and pushes changes to HomeKit, so alerts fire on their own.

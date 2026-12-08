@@ -197,8 +197,8 @@ export function coOnlyAlarm(id, label) {
 }
 
 /**
- * A CO + indoor air quality alarm document, shaped like a real COPD-WF/AQ
- * (captured December 2026; location, network and serial details removed)
+ * A CO + indoor air quality alarm document, shaped like a real COPDLQW-CA,
+ * which Kidde reports as model COPD-WF/AQ (captured December 2026; location, network and serial details removed)
  */
 export function copdAlarm(id, label, overrides = {}) {
   return {

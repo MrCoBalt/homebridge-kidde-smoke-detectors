@@ -7,7 +7,7 @@
  * - Carbon Monoxide Sensor, on CO models (primary when there is no smoke
  *   sensor): CO detected, CO level, fault, low battery
  * - Air Quality, Temperature and Humidity Sensors, on models with an indoor
- *   air quality sensor (COPD-WF/AQ): readings only, never an alert
+ *   air quality sensor (COPDLQW): readings only, never an alert
  * - Battery: level, low battery, not chargeable
  * - optional momentary Hush and Test switches
  *

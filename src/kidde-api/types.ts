@@ -46,13 +46,13 @@ export interface KiddeDevice {
   co_alarm?: boolean
   /** An interconnected (hardwired) alarm elsewhere is sounding for CO */
   hardwire_co?: boolean
-  /** Low-level CO warning, below the alarm threshold (COPD-WF/AQ) */
+  /** Low-level CO warning, below the alarm threshold (COPDLQW) */
   low_co_alarm?: boolean
   co_level?: number
   co_ppm?: number
 
   /**
-   * Indoor air quality readings (COPD-WF/AQ). Each is an object such as
+   * Indoor air quality readings (COPDLQW). Each is an object such as
    * {"value": 19.6, "status": "Good", "Unit": "C"}.
    */
   iaq?: unknown
@@ -154,7 +154,10 @@ function capabilitySet(device: KiddeDevice): Set<string> | undefined {
 
 /** Models known to be smoke alarms, for documents without capability lists */
 const SMOKE_MODELS = new Set(['wifidetector', 'wifiiaqdetector', 'esswfac'])
-/** Models known to be CO + air quality alarms (no smoke sensor) */
+/**
+ * Models known to be CO + air quality alarms (no smoke sensor), by the name
+ * Kidde's cloud reports: "COPD-WF/AQ" is the COPDLQW (COPDLQW-CA in Canada)
+ */
 const CO_IAQ_MODELS = new Set(['copd-wf/aq'])
 
 /** What a device can sense, as far as this plugin is concerned */
@@ -180,7 +183,8 @@ export function isSupported(kinds: DeviceKinds): boolean {
  * carries no capability list at all does the plugin fall back to the model
  * and to which alarm fields are present.
  *
- * CO alarms without a smoke sensor (COPD-WF/AQ, capabilities ["CO", "IAQ"])
+ * CO alarms without a smoke sensor (the COPDLQW, which Kidde reports as
+ * model "COPD-WF/AQ" with capabilities ["CO", "IAQ"])
  * get smoke: false and co: true, and are added with a Carbon Monoxide Sensor
  * as their main service. Devices that sense neither (water leak sensors)
  * are skipped by the platform (see isSupported).
@@ -198,7 +202,7 @@ export function detectKinds(device: KiddeDevice): DeviceKinds {
 
 /**
  * Whether the document carries air quality readings in the shape this
- * plugin reads (seen on COPD-WF/AQ). An IAQ capability alone is not
+ * plugin reads (seen on COPDLQW). An IAQ capability alone is not
  * enough: a model reporting its readings differently would otherwise get
  * air quality sensors stuck at No Response.
  */
