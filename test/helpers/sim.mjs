@@ -196,6 +196,50 @@ export function coOnlyAlarm(id, label) {
   }
 }
 
+/**
+ * A CO + indoor air quality alarm document, shaped like a real COPD-WF/AQ
+ * (captured December 2026; location, network and serial details removed)
+ */
+export function copdAlarm(id, label, overrides = {}) {
+  return {
+    id,
+    serial_number: `SN${id}`,
+    model: 'COPD-WF/AQ',
+    location_id: 1,
+    label,
+    mb_model: 23,
+    capabilities: ['CO', 'IAQ'],
+    cap_sensor: ['CO', 'IAQ'],
+    co_alarm: false,
+    low_co_alarm: false,
+    co_ppm: 0,
+    battery_state: 'Good',
+    end_of_life_status: 1,
+    life: 3748,
+    errors: [],
+    eol_hushed: false,
+    low_battery_hushed: false,
+    flt_eol: false,
+    flt_fat_eol: false,
+    flt_fat_lwbat: false,
+    flt_lwbat_mb: false,
+    fault_iaq: 0,
+    fwrev: { wm: '01.00.01', net: '', alarm: '01.00.02' },
+    healthy_air: { score: 97, category: 'Good' },
+    humidity: { value: 47.2, status: 'Good', Unit: '%RH' },
+    iaq: { value: 27, status: 'Good' },
+    iaq_learn_countdown: 48,
+    iaq_state: 'Learning',
+    iaq_temperature: { value: 19.6, status: 'Good', Unit: 'C' },
+    tvoc: { value: 355, status: 'Good', Unit: 'ppb' },
+    overall_iaq_status: 'Good',
+    lost: false,
+    offline: false,
+    ptt_state: false,
+    ...overrides,
+  }
+}
+
 export const EMAIL = 'owner@example.com'
 export const PASSWORD = 'correct horse'
 

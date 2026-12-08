@@ -7,7 +7,7 @@
 [![Verified by Homebridge](https://img.shields.io/badge/homebridge-verified-blueviolet?color=%23491F59&style=flat&logoColor=%23FFFFFF&logo=homebridge)](https://github.com/homebridge/plugins/wiki/Verified-Plugins)
 [![npm version](https://img.shields.io/npm/v/homebridge-kidde-smoke-detectors)](https://www.npmjs.com/package/homebridge-kidde-smoke-detectors)
 
-A [Homebridge](https://homebridge.io) plugin for **Kidde HomeSafe Wi-Fi smart smoke alarms**: the smoke and smoke + CO models you set up in the **Kidde** app. Each alarm appears in HomeKit as a Smoke Sensor (plus a Carbon Monoxide Sensor on smoke + CO models), with battery, fault and end-of-life status, so the Home app can alert you and run automations when an alarm goes off.
+A [Homebridge](https://homebridge.io) plugin for **Kidde HomeSafe Wi-Fi smart smoke and CO alarms**: the smoke, smoke + CO and CO + air quality models you set up in the **Kidde** app. Each alarm appears in HomeKit as a Smoke Sensor and/or a Carbon Monoxide Sensor, matching its model, with battery, fault and end-of-life status, so the Home app can alert you and run automations when an alarm goes off. CO + air quality models also show air quality, temperature and humidity.
 
 > Using Kidde alarms through the **Ring** app instead? Those are handled by [homebridge-ring-smoke-detectors](https://github.com/simplytoast1/Ring-Smoke-Detectors).
 
@@ -21,15 +21,17 @@ A [Homebridge](https://homebridge.io) plugin for **Kidde HomeSafe Wi-Fi smart sm
 | Smart Smoke + CO Alarm with Indoor Air Quality (P4010ACSCOAQ-WF) | `wifiiaqdetector` | Smoke + CO |
 | Smart hardwired Smoke Alarm (20SAR-W) | `EssWFAC` | Smoke |
 | Smart hardwired Smoke + CO Alarm (30CUAR-W) | `EssWFAC` | Smoke + CO |
+| Smart CO Alarm with Indoor Air Quality (COPD-WF/AQ) | `COPD-WF/AQ` | CO + Air Quality, Temperature, Humidity |
 
-Whether an alarm gets a Carbon Monoxide Sensor is decided by the sensors Kidde says it has, not by the model name, because one model name can cover both versions. Other Kidde HomeSafe devices (CO-only alarms, the Water Leak + Freeze Detector) are not smoke alarms and are skipped.
+Whether an alarm gets a Carbon Monoxide Sensor is decided by the sensors Kidde says it has, not by the model name, because one model name can cover both versions. Air quality sensors are added only when Kidde's answer actually carries the air quality readings this plugin reads. The Water Leak + Freeze Detector is neither a smoke nor a CO alarm and is skipped.
 
 ## What You Get in HomeKit
 
 Each alarm is one accessory with:
 
 - **Smoke Sensor**: smoke detected, plus fault and low-battery status on the tile itself. It also reports smoke when the alarm is sounding because an interconnected alarm elsewhere in the home detected smoke.
-- **Carbon Monoxide Sensor** (smoke + CO models): CO detected and the CO level in ppm.
+- **Carbon Monoxide Sensor** (CO models): CO detected and the CO level in ppm. On a CO alarm without a smoke sensor it is the main service. A low-level CO warning (below the alarm threshold, reported by COPD-WF/AQ) is written to the Homebridge log but does not raise a HomeKit alert.
+- **Air Quality, Temperature and Humidity Sensors** (CO + air quality models): Kidde's overall air quality rating, VOC density, temperature and relative humidity. These are readings for the Home app and automations; HomeKit never raises an alert for them. Kidde reports VOCs in ppb and HomeKit expects µg/m³, so the plugin converts with the factor commonly used for consumer sensors (4.5 µg/m³ per ppb); the overall rating is Kidde's own. Newly set up alarms spend a couple of days calibrating, which the log notes.
 - **Battery**: battery level and low-battery warning.
 - **Fault** is shown when the alarm reports an end-of-life warning, a sensor fault (for example the smoke chamber or CO sensor), or device errors.
 - **Identify Accessory** in the Home app makes the alarm beep and flash so you can find it (Locate in the Kidde app). It stops on its own after 20 seconds.

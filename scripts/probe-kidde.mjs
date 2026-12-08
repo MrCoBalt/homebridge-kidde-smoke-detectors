@@ -359,7 +359,9 @@ const KNOWN_KEYS = new Set([
   'capabilities', 'cap_sensor', 'smoke_alarm', 'hardwire_smoke', 'too_much_smoke',
   'smoke_hushed', 'smoke_level', 'co_alarm', 'hardwire_co', 'co_level', 'co_ppm',
   'battery_state', 'battery_level', 'low_battery_alarm', 'offline', 'lost', 'contact_lost',
-  'life', 'end_of_life_status', 'errors', 'last_seen', 'last_test_time',
+  'life', 'end_of_life_status', 'errors', 'last_seen', 'last_test_time', 'low_co_alarm',
+  'iaq', 'iaq_temperature', 'humidity', 'tvoc', 'healthy_air', 'overall_iaq_status', 'iaq_state',
+  'fault_iaq',
 ])
 const WORTH_A_LOOK = /alarm|smoke|(^|_)co(_|$)|hush|batt|fault|err|offline|online|lost|connect|life|eol|test|status|state|alert|silence|mute/i
 
@@ -372,18 +374,30 @@ function tri(value) {
 function interpret(doc) {
   const kinds = types.detectKinds(doc)
   const decidedBy = types.hasCapabilityList(doc) ? 'capability list' : 'model name and fields (no capability list)'
-  if (!kinds.smoke) return { smokeAlarm: false, decidedBy }
+  if (!types.isSupported(kinds)) return { smokeAlarm: false, decidedBy }
   const battery = types.batteryCategory(doc)
   return {
     smokeAlarm: true,
     decidedBy,
+    hasSmoke: kinds.smoke,
     hasCo: kinds.co,
+    hasIaq: kinds.iaq,
     homeKitName: types.sanitizeName(typeof doc.label === 'string' ? doc.label : ''),
     model: types.describeModel(doc, kinds),
     firmware: types.firmwareRevision(doc) ?? '(none found, shown as 1.0.0)',
-    smoke: tri(types.isSmokeDetected(doc)),
+    smoke: kinds.smoke ? tri(types.isSmokeDetected(doc)) : 'no smoke sensor',
     co: kinds.co ? tri(types.isCoDetected(doc)) : 'no CO sensor',
     coPpm: types.coPpm(doc) ?? null,
+    airQuality: kinds.iaq
+      ? {
+          level: types.airQualityLevel(doc),
+          vocDensity: types.vocDensity(doc) ?? null,
+          temperatureC: types.temperatureC(doc) ?? null,
+          humidity: types.humidityPercent(doc) ?? null,
+          learning: types.isIaqLearning(doc),
+          faults: types.iaqFaultReasons(doc),
+        }
+      : 'no air quality sensor',
     battery: {
       category: battery,
       reported: typeof doc.battery_state === 'string' ? doc.battery_state : doc.battery_state === undefined ? null : typeof doc.battery_state,
@@ -399,9 +413,9 @@ function interpret(doc) {
 /** One line for the HomeKit-relevant state, to spot changes while watching */
 function homeKitSummary(doc) {
   const p = interpret(doc)
-  if (!p.smokeAlarm) return 'not a smoke alarm'
+  if (!p.smokeAlarm) return 'not a smoke or CO alarm'
   if (p.offline) return 'No Response (offline in Kidde)'
-  const parts = [`smoke ${p.smoke}`]
+  const parts = p.hasSmoke ? [`smoke ${p.smoke}`] : []
   if (p.hasCo) parts.push(`CO ${p.co}`)
   parts.push(`battery ${p.battery.low ? 'LOW' : 'normal'}`)
   parts.push(p.faults.length ? `fault: ${p.faults.join(', ')}` : 'no fault')
@@ -642,11 +656,11 @@ async function readAccount(report, session) {
       devices.push({ id, doc, location, name: typeof doc.label === 'string' ? doc.label : `Device ${id}` })
       const model = typeof doc.model === 'string' ? doc.model : '?'
       if (!plugin.smokeAlarm) {
-        line(`${pad(doc.label ?? id, 22)} id ${pad(id, 10)} ${pad(model, 18)} not a smoke alarm, skipped`)
+        line(`${pad(doc.label ?? id, 22)} id ${pad(id, 10)} ${pad(model, 18)} not a smoke or CO alarm, skipped`)
         continue
       }
       const state = [
-        plugin.hasCo ? 'smoke + CO' : 'smoke only',
+        [plugin.hasSmoke && 'smoke', plugin.hasCo && 'CO', plugin.hasIaq && 'air quality'].filter(Boolean).join(' + '),
         `battery ${plugin.battery.reported === null ? 'not reported' : JSON.stringify(plugin.battery.reported)}`,
         plugin.offline ? 'OFFLINE' : 'online',
       ]
@@ -662,7 +676,7 @@ async function readAccount(report, session) {
   }
 
   // Fields the plugin does not read, so anything new from Kidde is noticed
-  const smokeDocs = devices.filter((d) => types.detectKinds(d.doc).smoke).map((d) => d.doc)
+  const smokeDocs = devices.filter((d) => types.isSupported(types.detectKinds(d.doc))).map((d) => d.doc)
   const unread = {}
   for (const doc of smokeDocs) {
     for (const [key, value] of Object.entries(doc)) {
@@ -851,14 +865,19 @@ async function homeKitPreview(report, email, password, session, locations) {
       const smoke = find('SmokeSensor')
       const co = find('CarbonMonoxideSensor')
       const battery = find('Battery')
-      if (smoke['Smoke Detected'] === 'No Response') {
+      const primary = Object.keys(smoke).length ? smoke['Smoke Detected'] : co['Carbon Monoxide Detected']
+      if (primary === 'No Response') {
         line(`${pad(a.name, 22)} No Response`)
         continue
       }
-      const parts = [`smoke ${smoke['Smoke Detected']}`]
+      const parts = Object.keys(smoke).length ? [`smoke ${smoke['Smoke Detected']}`] : []
       if (Object.keys(co).length) parts.push(`CO ${co['Carbon Monoxide Detected']}, ${co['Carbon Monoxide Level']} ppm`)
+      const airQuality = find('AirQualitySensor')
+      if (Object.keys(airQuality).length) {
+        parts.push(`air quality ${airQuality['Air Quality']}, ${find('TemperatureSensor')['Current Temperature']} °C, ${find('HumiditySensor')['Current Relative Humidity']}%`)
+      }
       parts.push(`battery ${battery['Battery Level']}% ${battery['Status Low Battery']}`)
-      parts.push(smoke['Status Fault'])
+      parts.push((Object.keys(smoke).length ? smoke : co)['Status Fault'])
       line(`${pad(a.name, 22)} ${parts.join(' | ')}`)
     }
     const services = accessories.flatMap((a) => a.services.map((s) => `${a.name}: ${s.service}`))
@@ -1081,7 +1100,7 @@ async function main() {
   try {
     const session = await signIn(report, email, password)
     const account = await readAccount(report, session)
-    const smokeAlarms = account.devices.filter((d) => types.detectKinds(d.doc).smoke)
+    const smokeAlarms = account.devices.filter((d) => types.isSupported(types.detectKinds(d.doc)))
 
     const pick = (option) => {
       const id = args[option]
@@ -1091,8 +1110,8 @@ async function main() {
         flag(`--${option} ${id} matches no device on this account; nothing was sent.`)
         return null
       }
-      if (!types.detectKinds(target.doc).smoke) {
-        flag(`--${option} ${id} is not a smoke alarm; nothing was sent.`)
+      if (!types.isSupported(types.detectKinds(target.doc))) {
+        flag(`--${option} ${id} is not a smoke or CO alarm; nothing was sent.`)
         return null
       }
       return target

@@ -1,10 +1,13 @@
 /**
- * Smoke Alarm Accessory
+ * Alarm Accessory
  *
- * One HomeKit accessory per Kidde smoke alarm, with:
- * - Smoke Sensor (primary): smoke detected, fault, low battery
- * - Carbon Monoxide Sensor, on smoke + CO models: CO detected, CO level,
- *   fault, low battery
+ * One HomeKit accessory per Kidde smoke or CO alarm, with:
+ * - Smoke Sensor, on smoke models (primary): smoke detected, fault, low
+ *   battery
+ * - Carbon Monoxide Sensor, on CO models (primary when there is no smoke
+ *   sensor): CO detected, CO level, fault, low battery
+ * - Air Quality, Temperature and Humidity Sensors, on models with an indoor
+ *   air quality sensor (COPD-WF/AQ): readings only, never an alert
  * - Battery: level, low battery, not chargeable
  * - optional momentary Hush and Test switches
  *
@@ -54,9 +57,19 @@ import { hap } from '../hap.js'
 import { monotonicNow } from '../clock.js'
 import { describeError, logDebug, logError, logInfo, logWarn } from '../util.js'
 import {
+  airQualityLevel,
+  airQualityWord,
   batteryCategory,
   batteryPercent,
   coPpm,
+  humidityPercent,
+  iaqFaultReasons,
+  isIaqLearning,
+  isLowCoWarning,
+  isUnknownAirQualityWord,
+  temperatureC,
+  vocDensity,
+  type AirQualityLevel,
   CO_FIELDS,
   describeModel,
   faultReasons,
@@ -98,6 +111,12 @@ const MOMENTARY_RESET_MS = 1000
 const COMMAND_RESPONSE_DEADLINE_MS = 2500
 /** How long a Locate runs before it is cancelled */
 const LOCATE_DURATION_MS = 20_000
+/**
+ * Upper bound for VOC Density (µg/m³). HAP's default of 1000 is below
+ * what ordinary homes read (355 ppb is about 1600 µg/m³), and a value over
+ * the bound would be rejected.
+ */
+const VOC_DENSITY_MAX = 50_000
 
 /**
  * Fields kept from the previous document if a new one omits them: the
@@ -195,23 +214,29 @@ export class SmokeAlarmAccessory {
     )
     used.push(info)
 
-    // Smoke Sensor, the primary service. Triggers HomeKit's smoke alert.
-    // An unreadable alarm value is No Response, never a guessed "no smoke".
-    const smoke = this.service(hap.Service.SmokeSensor, name, '')
-    smoke.setPrimaryService(true)
-    this.bind(smoke, hap.Characteristic.SmokeDetected, (d) => {
-      const detected = isSmokeDetected(d)
-      if (detected === undefined) return undefined
-      return detected
-        ? hap.Characteristic.SmokeDetected.SMOKE_DETECTED
-        : hap.Characteristic.SmokeDetected.SMOKE_NOT_DETECTED
-    })
-    this.bindHealth(smoke)
-    used.push(smoke)
+    // Smoke Sensor, the primary service on smoke models. Triggers HomeKit's
+    // smoke alert. An unreadable alarm value is No Response, never a
+    // guessed "no smoke".
+    if (kinds.smoke) {
+      const smoke = this.service(hap.Service.SmokeSensor, name, '')
+      smoke.setPrimaryService(true)
+      this.bind(smoke, hap.Characteristic.SmokeDetected, (d) => {
+        const detected = isSmokeDetected(d)
+        if (detected === undefined) return undefined
+        return detected
+          ? hap.Characteristic.SmokeDetected.SMOKE_DETECTED
+          : hap.Characteristic.SmokeDetected.SMOKE_NOT_DETECTED
+      })
+      this.bindHealth(smoke)
+      used.push(smoke)
+    }
 
-    // Carbon Monoxide Sensor, on smoke + CO models. Triggers HomeKit's CO alert.
+    // Carbon Monoxide Sensor, on CO models. Triggers HomeKit's CO alert.
+    // On a CO alarm without a smoke sensor it is the primary service and
+    // carries the alarm's name with no suffix.
     if (kinds.co) {
-      const co = this.service(hap.Service.CarbonMonoxideSensor, name, ' CO')
+      const co = this.service(hap.Service.CarbonMonoxideSensor, name, kinds.smoke ? ' CO' : '')
+      if (!kinds.smoke) co.setPrimaryService(true)
       this.bind(co, hap.Characteristic.CarbonMonoxideDetected, (d) => {
         const detected = isCoDetected(d)
         if (detected === undefined) return undefined
@@ -228,6 +253,39 @@ export class SmokeAlarmAccessory {
       )
       this.bindHealth(co)
       used.push(co)
+    }
+
+    // Indoor air quality: readings for the Home app's climate and air
+    // quality summaries and for automations. HomeKit raises no alert for
+    // them; the life-safety alert on these models is the CO sensor.
+    if (kinds.iaq) {
+      const air = this.service(hap.Service.AirQualitySensor, name, ' Air Quality')
+      this.bind(air, hap.Characteristic.AirQuality, (d) => this.airQualityValue(airQualityLevel(d)))
+      const voc = air.getCharacteristic(hap.Characteristic.VOCDensity)
+      voc.setProps({ maxValue: VOC_DENSITY_MAX })
+      this.bind(air, hap.Characteristic.VOCDensity, (d) => {
+        const density = vocDensity(d)
+        return density === undefined ? undefined : Math.min(VOC_DENSITY_MAX, density)
+      })
+      this.bindHealth(air, { iaq: true, lowBattery: false })
+      used.push(air)
+
+      const temperature = this.service(hap.Service.TemperatureSensor, name, ' Temperature')
+      this.bind(temperature, hap.Characteristic.CurrentTemperature, (d) => {
+        const celsius = temperatureC(d)
+        return celsius === undefined ? undefined : Math.max(-270, Math.min(100, celsius))
+      })
+      this.bindHealth(temperature, { iaq: true, lowBattery: false })
+      used.push(temperature)
+
+      const humidity = this.service(hap.Service.HumiditySensor, name, ' Humidity')
+      // Whole percent: the characteristic's step, and what the Home app shows
+      this.bind(humidity, hap.Characteristic.CurrentRelativeHumidity, (d) => {
+        const percent = humidityPercent(d)
+        return percent === undefined ? undefined : Math.round(percent)
+      })
+      this.bindHealth(humidity, { iaq: true, lowBattery: false })
+      used.push(humidity)
     }
 
     // Every supported alarm has a battery (sealed, or backup on hardwired
@@ -446,17 +504,39 @@ export class SmokeAlarmAccessory {
     return characteristic
   }
 
-  /** Active, fault and low battery on a sensor service */
-  private bindHealth(service: Service): void {
+  /**
+   * Active, fault and (by default) low battery on a sensor service. The air
+   * quality services also show the air quality sensor's own fault, which
+   * does not affect the smoke and CO sensors.
+   */
+  private bindHealth(service: Service, { iaq = false, lowBattery = true } = {}): void {
     this.bind(service, hap.Characteristic.StatusActive, () => true)
     this.bind(service, hap.Characteristic.StatusFault, (d) =>
-      faultReasons(d).length > 0
+      faultReasons(d).length > 0 || (iaq && iaqFaultReasons(d).length > 0)
         ? hap.Characteristic.StatusFault.GENERAL_FAULT
         : hap.Characteristic.StatusFault.NO_FAULT,
     )
     // On the sensor itself so the warning shows on its tile, not only in
     // the battery details
-    this.bindLowBattery(service)
+    if (lowBattery) this.bindLowBattery(service)
+  }
+
+  private airQualityValue(level: AirQualityLevel): number {
+    const Q = hap.Characteristic.AirQuality
+    switch (level) {
+      case 'excellent':
+        return Q.EXCELLENT
+      case 'good':
+        return Q.GOOD
+      case 'fair':
+        return Q.FAIR
+      case 'inferior':
+        return Q.INFERIOR
+      case 'poor':
+        return Q.POOR
+      default:
+        return Q.UNKNOWN
+    }
   }
 
   private bindLowBattery(service: Service): void {
@@ -566,10 +646,14 @@ export class SmokeAlarmAccessory {
     const name = this.displayName
     if (isSmokeDetected(d) === true) logWarn(`SMOKE ALARM: "${name}" is reporting smoke`)
     if (this.kinds.co && isCoDetected(d) === true) logWarn(`CARBON MONOXIDE ALARM: "${name}" is reporting CO`)
+    if (this.kinds.co && isLowCoWarning(d)) logWarn(`"${name}" reports a low level of carbon monoxide`)
+    if (this.kinds.iaq && isIaqLearning(d)) {
+      logInfo(`"${name}" is still calibrating its air quality sensor; readings may be less accurate until it finishes`)
+    }
     if (isOffline(d)) {
       logWarn(`"${name}" is offline in Kidde (${this.offlineFlags(d)}); it shows as No Response`)
     }
-    const faults = faultReasons(d)
+    const faults = this.allFaults(d)
     if (faults.length > 0) logWarn(`"${name}" reports a fault: ${faults.join(', ')}`)
     if (isLowBattery(d, this.options.lowBatteryThreshold)) {
       logWarn(`"${name}" reports a low battery (${this.describeBattery(d)})`)
@@ -610,6 +694,23 @@ export class SmokeAlarmAccessory {
       )
     }
 
+    if (this.kinds.co) {
+      // Below the alarm threshold: logged, but not a HomeKit CO alert
+      if (!isLowCoWarning(prev) && isLowCoWarning(cur)) {
+        const ppm = coPpm(cur)
+        logWarn(`"${name}" reports a low level of carbon monoxide${ppm ? ` (${ppm} ppm)` : ''}`)
+      } else if (isLowCoWarning(prev) && !isLowCoWarning(cur)) {
+        logInfo(`Low carbon monoxide warning cleared on "${name}"`)
+      }
+    }
+
+    if (this.kinds.iaq) {
+      if (isIaqLearning(prev) && !isIaqLearning(cur)) logInfo(`"${name}" finished calibrating its air quality sensor`)
+      const before = airQualityLevel(prev)
+      const now = airQualityLevel(cur)
+      if (before !== now) logDebug(`Air quality at "${name}" changed: ${before} -> ${now}`)
+    }
+
     if (!isFlagSet(prev.smoke_hushed) && isFlagSet(cur.smoke_hushed)) logInfo(`"${name}" was hushed`)
 
     const offlineBefore = isOffline(prev)
@@ -623,8 +724,8 @@ export class SmokeAlarmAccessory {
       logInfo(`"${name}" is back online in Kidde`)
     }
 
-    const faultsBefore = faultReasons(prev).join(', ')
-    const faultsNow = faultReasons(cur).join(', ')
+    const faultsBefore = this.allFaults(prev).join(', ')
+    const faultsNow = this.allFaults(cur).join(', ')
     if (faultsNow !== faultsBefore) {
       if (faultsNow) logWarn(`"${name}" reports a fault: ${faultsNow}`)
       else logInfo(`Fault cleared on "${name}"`)
@@ -651,6 +752,11 @@ export class SmokeAlarmAccessory {
     this.warnUnreadable(cur)
   }
 
+  /** Every fault, the air quality sensor's included, for the log */
+  private allFaults(d: KiddeDevice): string[] {
+    return this.kinds.iaq ? [...faultReasons(d), ...iaqFaultReasons(d)] : faultReasons(d)
+  }
+
   private describeBattery(d: KiddeDevice): string {
     const parts: string[] = []
     if (typeof d.battery_state === 'string') parts.push(d.battery_state)
@@ -671,6 +777,14 @@ export class SmokeAlarmAccessory {
         `alarm:${this.deviceId}:${field}:${value}`,
         `"${this.displayName}" reports ${field} as ${value}, which the plugin cannot read; ` +
           'it shows as No Response rather than guessing. Please report this on the issue tracker.',
+      )
+    }
+    if (this.kinds.iaq && isUnknownAirQualityWord(d)) {
+      const word = String(airQualityWord(d))
+      warnOnce(
+        `air:${word}`,
+        `Unrecognized air quality rating "${word}" on "${this.displayName}"; using the healthy air ` +
+          'score instead. Please report this value on the issue tracker so it can be mapped.',
       )
     }
     if (batteryCategory(d) === 'unrecognized') {
