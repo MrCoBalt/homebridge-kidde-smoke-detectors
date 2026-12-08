@@ -212,11 +212,29 @@ function hasIaqReadings(device: KiddeDevice): boolean {
   )
 }
 
+/**
+ * Model numbers as printed on the box and shown in the Kidde app, for
+ * models whose cloud name is nothing like it. Kidde's data does not say
+ * which regional version an alarm is (COPDLQW or the Canadian COPDLQW-CA),
+ * so the shared model number is used.
+ */
+const RETAIL_MODEL_NUMBERS: Record<string, string> = {
+  'copd-wf/aq': 'COPDLQW',
+}
+
+/** The model as an owner knows it: the retail model number where known, else Kidde's model name */
+export function modelName(device: KiddeDevice): string | undefined {
+  if (typeof device.model !== 'string' || !device.model.trim()) return undefined
+  const model = device.model.trim()
+  return RETAIL_MODEL_NUMBERS[model.toLowerCase()] ?? model
+}
+
 /** Friendly description for the HomeKit Model field and the settings page */
 export function describeModel(device: KiddeDevice, kinds = detectKinds(device)): string {
   const sensors = [kinds.smoke && 'Smoke', kinds.co && 'CO', kinds.iaq && 'Air Quality'].filter(Boolean)
   const base = `Smart ${sensors.join(' + ') || 'Smoke'} Alarm`
-  const model = typeof device.model === 'string' && device.model ? ` (${device.model})` : ''
+  const name = modelName(device)
+  const model = name ? ` (${name})` : ''
   // HomeKit truncates long Model strings; keep well under its 64 character limit
   return `${base}${model}`.slice(0, 64)
 }

@@ -23,7 +23,7 @@ A [Homebridge](https://homebridge.io) plugin for **Kidde HomeSafe Wi-Fi smart sm
 | Smart hardwired Smoke + CO Alarm (30CUAR-W) | `EssWFAC` | Smoke + CO |
 | Smart CO Alarm with Indoor Air Quality Monitor, plug-in (COPDLQW; COPDLQW-CA in Canada) | `COPD-WF/AQ` | CO + Air Quality, Temperature, Humidity |
 
-The model number in brackets is the one on the box and in the Kidde app. The Kidde model is the name Kidde's cloud reports for the alarm, which the plugin shows on the settings page and in HomeKit's Model field: a COPDLQW, for example, shows as "Smart CO + Air Quality Alarm (COPD-WF/AQ)".
+The model number in brackets is the one on the box and in the Kidde app. The Kidde model is the name Kidde's cloud reports for the alarm, which the settings page and HomeKit's Model field show, except for the COPDLQW: its cloud name (`COPD-WF/AQ`) is nothing like its model number, so it shows as "Smart CO + Air Quality Alarm (COPDLQW)". Kidde's data does not say which regional version an alarm is, so a COPDLQW-CA shows as COPDLQW too.
 
 Whether an alarm gets a Carbon Monoxide Sensor is decided by the sensors Kidde says it has, not by the model name, because one model name can cover both versions. Air quality sensors are added only when Kidde's answer actually carries the air quality readings this plugin reads. The Water Leak + Freeze Detector is neither a smoke nor a CO alarm and is skipped.
 

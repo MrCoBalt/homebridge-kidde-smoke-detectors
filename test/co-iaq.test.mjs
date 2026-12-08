@@ -34,7 +34,11 @@ test('a COPD-WF/AQ becomes a CO sensor with air quality, temperature and humidit
   assert.equal(value(office.getService(S.HumiditySensor), C.CurrentRelativeHumidity), 47, 'whole percent')
 
   const info = office.getService(S.AccessoryInformation)
-  assert.equal(info.getCharacteristic(C.Model).value, 'Smart CO + Air Quality Alarm (COPD-WF/AQ)')
+  assert.equal(
+    info.getCharacteristic(C.Model).value,
+    'Smart CO + Air Quality Alarm (COPDLQW)',
+    'the model number on the box, not the cloud name COPD-WF/AQ',
+  )
   assert.equal(info.getCharacteristic(C.FirmwareRevision).value, '1.0.2')
   assert.equal(
     office.getService(S.Battery).getCharacteristic(C.StatusLowBattery).value,
@@ -144,6 +148,8 @@ test('device kinds and readings from Kidde documents', () => {
   delete noCaps.cap_sensor
   assert.deepEqual(types.detectKinds(noCaps), { smoke: false, co: true, iaq: true }, 'known by its model')
   assert.equal(types.isSupported({ smoke: false, co: false, iaq: true }), false)
+  assert.equal(types.modelName({ model: 'COPD-WF/AQ' }), 'COPDLQW')
+  assert.equal(types.modelName({ model: 'EssWFAC' }), 'EssWFAC', 'other models keep their Kidde name')
 
   assert.equal(types.temperatureC({ iaq_temperature: { value: 68, Unit: 'F' } }), 20)
   assert.equal(types.humidityPercent({ humidity: { value: 140 } }), undefined)
