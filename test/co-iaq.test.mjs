@@ -26,7 +26,7 @@ test('a COPD-WF/AQ becomes a CO sensor with air quality, temperature and humidit
   assert.equal(value(coSensor, C.StatusFault), C.StatusFault.NO_FAULT)
 
   assert.equal(value(air(office), C.AirQuality), C.AirQuality.GOOD)
-  assert.equal(value(air(office), C.VOCDensity), 1598, '355 ppb at 4.5 µg/m³ per ppb')
+  assert.equal(value(air(office), C.VOCDensity), 1622, '355 ppb at 4.57 µg/m³ per ppb')
   assert.equal(air(office).displayName, 'Office Air Quality')
   // HAP rounds to its 0.1 step counted from -270, which leaves float noise
   const celsius = value(office.getService(S.TemperatureSensor), C.CurrentTemperature)

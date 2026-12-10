@@ -377,12 +377,13 @@ export function tvocPpb(device: KiddeDevice): number | undefined {
 /**
  * µg/m³ per ppb of TVOC. HomeKit's VOC Density is a mass concentration,
  * Kidde reports a volume ratio, and no single factor is exact for a mix of
- * compounds: this is the factor for the reference TVOC mixture (mean
- * molar mass about 110 g/mol) at 25 °C, the one commonly used for
- * consumer air quality sensors. The overall rating is Kidde's own and does
- * not depend on it.
+ * compounds. This is the factor for a mean molar mass of 110 g/mol, the
+ * typical indoor mixture after Mølhave et al., as Kaiterra publishes it
+ * for its consumer sensors:
+ * https://support.kaiterra.com/kaiterra-tvoc-conversion-from-ppb-to-%C2%B5g/m
+ * The overall air quality rating is Kidde's own and does not depend on it.
  */
-export const TVOC_UG_PER_M3_PER_PPB = 4.5
+export const TVOC_UG_PER_M3_PER_PPB = 4.57
 
 /** TVOC as HomeKit's VOC Density (µg/m³) */
 export function vocDensity(device: KiddeDevice): number | undefined {
