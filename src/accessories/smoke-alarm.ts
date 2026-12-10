@@ -64,6 +64,7 @@ import {
   coPpm,
   humidityPercent,
   iaqFaultReasons,
+  iaqLearnHoursLeft,
   isIaqLearning,
   isLowCoWarning,
   isUnknownAirQualityWord,
@@ -648,7 +649,12 @@ export class SmokeAlarmAccessory {
     if (this.kinds.co && isCoDetected(d) === true) logWarn(`CARBON MONOXIDE ALARM: "${name}" is reporting CO`)
     if (this.kinds.co && isLowCoWarning(d)) logWarn(`"${name}" reports a low level of carbon monoxide`)
     if (this.kinds.iaq && isIaqLearning(d)) {
-      logInfo(`"${name}" is still calibrating its air quality sensor; readings may be less accurate until it finishes`)
+      const hours = iaqLearnHoursLeft(d)
+      const left = hours === undefined ? '' : ` (about ${hours} hour${hours === 1 ? '' : 's'} left)`
+      logInfo(
+        `"${name}" is still calibrating its air quality sensor${left}; ` +
+          'readings may be less accurate until it finishes',
+      )
     }
     if (isOffline(d)) {
       logWarn(`"${name}" is offline in Kidde (${this.offlineFlags(d)}); it shows as No Response`)

@@ -62,8 +62,10 @@ export interface KiddeDevice {
   /** {"score": 97, "category": "Good"} */
   healthy_air?: unknown
   overall_iaq_status?: string
-  /** "Learning" while the air quality sensor calibrates after setup */
+  /** "Learning" (or "Calibrating") while the air quality sensor calibrates after setup */
   iaq_state?: string
+  /** Hours of calibration left: 48 after setup, counting down */
+  iaq_learn_countdown?: number
   /** Non-zero when the air quality sensor reports a fault */
   fault_iaq?: number
 
@@ -453,9 +455,22 @@ export function isUnknownAirQualityWord(device: KiddeDevice): boolean {
   return word !== undefined && !(word.toLowerCase() in AIR_QUALITY_WORDS)
 }
 
+/** iaq_state values that mean the air quality sensor is still calibrating */
+const IAQ_LEARNING_STATES = new Set(['learning', 'calibrating'])
+
 /** Whether the air quality sensor is still calibrating after setup */
 export function isIaqLearning(device: KiddeDevice): boolean {
-  return typeof device.iaq_state === 'string' && device.iaq_state.trim().toLowerCase() === 'learning'
+  return typeof device.iaq_state === 'string' && IAQ_LEARNING_STATES.has(device.iaq_state.trim().toLowerCase())
+}
+
+/**
+ * Hours of calibration left. Kidde counts down from 48 (the Kidde app's
+ * "two days"): two real COPDLQW-CA alarms went from 48 to 2 in about 45
+ * hours.
+ */
+export function iaqLearnHoursLeft(device: KiddeDevice): number | undefined {
+  const hours = device.iaq_learn_countdown
+  return typeof hours === 'number' && Number.isFinite(hours) && hours >= 0 ? Math.round(hours) : undefined
 }
 
 /** Faults of the air quality sensor alone, shown on the air quality services */

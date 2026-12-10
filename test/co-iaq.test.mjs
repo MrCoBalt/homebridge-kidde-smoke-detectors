@@ -44,7 +44,7 @@ test('a COPD-WF/AQ becomes a CO sensor with air quality, temperature and humidit
     office.getService(S.Battery).getCharacteristic(C.StatusLowBattery).value,
     C.StatusLowBattery.BATTERY_LEVEL_NORMAL,
   )
-  assert.ok(sim.logged(/still calibrating its air quality sensor/))
+  assert.ok(sim.logged(/"Office" is still calibrating its air quality sensor \(about 48 hours left\)/))
   assert.ok(sim.logged(/Found 1 alarm at 1 location \(1 in HomeKit\)/))
 })
 
@@ -70,6 +70,11 @@ test('CO from a COPD-WF/AQ alerts; the low-level CO warning is only logged', asy
   await poll()
   assert.equal(co(office).value, C.CarbonMonoxideDetected.CO_LEVELS_NORMAL)
   assert.ok(sim.logged(/"Office" finished calibrating its air quality sensor/))
+
+  // Some models report "Calibrating" rather than "Learning"
+  assert.equal(types.isIaqLearning({ iaq_state: 'Calibrating' }), true)
+  assert.equal(types.isIaqLearning({ iaq_state: 'Normal' }), false)
+  assert.equal(types.iaqLearnHoursLeft({ iaq_learn_countdown: 2 }), 2)
 })
 
 test('air quality readings follow Kidde, and an air quality fault stays off the CO sensor', async (t) => {
