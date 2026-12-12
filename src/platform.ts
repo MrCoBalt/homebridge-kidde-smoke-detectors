@@ -8,9 +8,11 @@
  * 2. POLL: every pollingInterval seconds, read the locations and each
  *    location's devices. Kidde offers no push channel to third parties, so
  *    polling is the only way to learn about an alarm.
- * 3. MAP: every smoke alarm becomes a HomeKit accessory with a Smoke Sensor,
- *    plus a Carbon Monoxide Sensor on smoke + CO models. Other Kidde
- *    devices (CO-only alarms, water leak sensors) are skipped.
+ * 3. MAP: every smoke or CO alarm becomes a HomeKit accessory: a Smoke
+ *    Sensor on smoke models, a Carbon Monoxide Sensor on CO models, and
+ *    Air Quality, Temperature and Humidity Sensors on models with an
+ *    indoor air quality sensor (COPDLQW). Other Kidde devices (water
+ *    leak sensors) are skipped.
  * 4. PUSH: each accessory recomputes its characteristics from the new
  *    document and pushes changes to HomeKit, so alerts fire on their own.
  *
@@ -80,6 +82,7 @@ import {
   hasCapabilityList,
   idOf,
   isOffline,
+  isSupported,
   locationInfo,
   sanitizeName,
   serialOf,
@@ -430,7 +433,7 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
     if (complete && seen.size === 0 && locations.length > 0) {
       this.warnWhile(
         'no-alarms',
-        'No Kidde smoke alarms were found. Make sure they are set up and online in the Kidde app.',
+        'No Kidde smoke or CO alarms were found. Make sure they are set up and online in the Kidde app.',
       )
     } else if (seen.size > 0) {
       this.cleared('no-alarms')
@@ -444,7 +447,7 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
       this.firstPollDone = true
       const shown = [...seen].filter((id) => this.handlers.has(id)).length
       logInfo(
-        `Found ${seen.size} smoke alarm${seen.size === 1 ? '' : 's'} at ${included.length} ` +
+        `Found ${seen.size} alarm${seen.size === 1 ? '' : 's'} at ${included.length} ` +
           `location${included.length === 1 ? '' : 's'} (${shown} in HomeKit)`,
       )
     }
@@ -517,11 +520,11 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
     const id = idOf(device.id)
     const key = alarmKey(device)
     if (!id || !key) return
-    if (!detectKinds(device).smoke) {
+    if (!isSupported(detectKinds(device))) {
       if (!this.loggedSkips.has(`skip:${id}`)) {
         this.loggedSkips.add(`skip:${id}`)
         logDebug(
-          `Skipping "${device.label ?? id}" (${device.model ?? 'unknown model'}): not a smoke alarm`,
+          `Skipping "${device.label ?? id}" (${device.model ?? 'unknown model'}): not a smoke or CO alarm`,
         )
       }
       return
@@ -570,13 +573,20 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
     // never lost: one document without a capability list must not remove
     // a service and the user's automations with it. A real change is picked
     // up at the next restart.
-    if (handler && kinds.co && !handler.kinds.co) {
+    // The rebuilt handler keeps every sensor the old one had, so a gain
+    // triggered by one answer can never drop a sensor that answer omits.
+    let kept: DeviceKinds | undefined
+    if (
+      handler &&
+      ((kinds.smoke && !handler.kinds.smoke) || (kinds.co && !handler.kinds.co) || (kinds.iaq && !handler.kinds.iaq))
+    ) {
+      kept = handler.kinds
       handler.destroy()
       this.handlers.delete(key)
       handler = undefined
     }
     if (!handler) {
-      this.setupAccessory(key, id, device, kinds, name, location)
+      this.setupAccessory(key, id, device, kinds, name, location, kept)
       return
     }
 
@@ -609,6 +619,10 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
     return hap.uuid.generate(`${PLUGIN_NAME}:${key}`)
   }
 
+  /**
+   * @param kept Sensors of a handler being rebuilt at runtime, which the new
+   *   one keeps whatever the triggering document says
+   */
   private setupAccessory(
     key: string,
     id: string,
@@ -616,16 +630,24 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
     kinds: DeviceKinds,
     name: string,
     location: LocationInfo,
+    kept?: DeviceKinds,
   ): void {
     const uuid = this.uuidFor(key)
     let accessory = this.accessories.get(uuid)
     const restored = Boolean(accessory)
 
-    // A document without a capability list keeps the CO sensor a previous
-    // run created, rather than removing it
+    // A document without a capability list keeps the sensors a previous run
+    // created, rather than removing them. Accessories from versions before
+    // CO-only support recorded no hasSmoke and were all smoke alarms.
+    const keepFromBefore = (flag: string, before?: boolean): boolean =>
+      !hasCapabilityList(device) && (accessory?.context[flag] ?? before) === true
     const effective: DeviceKinds = {
-      smoke: true,
-      co: kinds.co || (!hasCapabilityList(device) && accessory?.context.hasCo === true),
+      smoke: kinds.smoke || kept?.smoke === true || keepFromBefore('hasSmoke', accessory ? true : undefined),
+      co: kinds.co || kept?.co === true || keepFromBefore('hasCo'),
+      // Air quality readings can be missing from one document while the
+      // capability list is present, so a previous run's sensors are kept
+      // either way
+      iaq: kinds.iaq || kept?.iaq === true || accessory?.context.hasIaq === true,
     }
 
     // A restored accessory still carrying an older name is renamed by its
@@ -643,7 +665,9 @@ export class KiddeSmokeDetectorsPlatform implements DynamicPlatformPlugin {
     accessory.context.alarmKey = key
     accessory.context.deviceId = id
     accessory.context.locationId = location.id
+    accessory.context.hasSmoke = effective.smoke
     accessory.context.hasCo = effective.co
+    accessory.context.hasIaq = effective.iaq
     const serial = serialOf(device)
     if (serial) accessory.context.serialNumber = serial
 

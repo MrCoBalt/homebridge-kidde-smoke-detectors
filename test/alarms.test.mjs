@@ -19,7 +19,7 @@ import {
 const C = hap.Characteristic
 const S = hap.Service
 
-test('only smoke alarms become accessories, with the services their model supports', async (t) => {
+test('only smoke and CO alarms become accessories, with the services their model supports', async (t) => {
   const sim = createSim(t)
   sim.kidde.devices[1] = [
     comboAlarm(101, 'Kitchen'),
@@ -31,8 +31,8 @@ test('only smoke alarms become accessories, with the services their model suppor
 
   assert.deepEqual(
     api.registered.map((a) => a.displayName).sort(),
-    ['Hallway', 'Kitchen'],
-    'CO-only alarms and water sensors are skipped',
+    ['Basement CO', 'Hallway', 'Kitchen'],
+    'water sensors are skipped',
   )
 
   const kitchen = accessory('Kitchen')
@@ -53,7 +53,11 @@ test('only smoke alarms become accessories, with the services their model suppor
     hallway.getService(S.AccessoryInformation).getCharacteristic(C.FirmwareRevision).value,
     '1.0.79',
   )
-  assert.ok(sim.logged(/Found 2 smoke alarms at 1 location \(2 in HomeKit\)/))
+  const basement = accessory('Basement CO')
+  assert.equal(basement.getService(S.SmokeSensor), undefined, 'a CO-only alarm has no smoke sensor')
+  assert.ok(basement.getService(S.CarbonMonoxideSensor).isPrimaryService, 'its CO sensor is the main service')
+  assert.equal(basement.getService(S.AirQualitySensor), undefined, 'an IAQ capability without readings adds no air quality sensor')
+  assert.ok(sim.logged(/Found 3 alarms at 1 location \(3 in HomeKit\)/))
 })
 
 test('smoke and CO alarms reach HomeKit and clear again', async (t) => {

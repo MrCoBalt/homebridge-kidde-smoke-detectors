@@ -2,7 +2,7 @@
  * Account scan for the settings page.
  *
  * Signs in with the email and password currently in the settings form,
- * lists every location and the smoke alarms at each, and reports them in
+ * lists every location and the smoke and CO alarms at each, and reports them in
  * the same shape as the plugin's device cache. This is what the "Sign In &
  * Find Alarms" button runs: it both proves the credentials work and shows
  * the ids the Device Settings and Locations options need.
@@ -14,7 +14,7 @@
 import type { KiddeClient } from '../kidde-api/client.js'
 import { KiddeAuthError } from '../kidde-api/client.js'
 import { cachedDeviceFrom, type CachedDevice, type CachedLocation } from '../kidde-api/device-cache.js'
-import { detectKinds, locationInfo } from '../kidde-api/types.js'
+import { detectKinds, isSupported, locationInfo } from '../kidde-api/types.js'
 import { describeError } from '../util.js'
 
 export interface ScanResult {
@@ -22,7 +22,7 @@ export interface ScanResult {
   locations: CachedLocation[]
   /** Names of locations whose alarms could not be read */
   failedLocations: string[]
-  /** Kidde devices that are not smoke alarms (CO-only, water leak, ...) */
+  /** Kidde devices that are neither smoke nor CO alarms (water leak, ...) */
   otherDevices: number
 }
 
@@ -41,7 +41,7 @@ export async function scanAccount(client: KiddeClient): Promise<ScanResult> {
       for (const device of await client.getDevices(location.id)) {
         const entry = cachedDeviceFrom(device, location)
         if (entry) devices.push(entry)
-        else if (!detectKinds(device).smoke) otherDevices++
+        else if (!isSupported(detectKinds(device))) otherDevices++
       }
     } catch (error) {
       if (error instanceof KiddeAuthError) throw error

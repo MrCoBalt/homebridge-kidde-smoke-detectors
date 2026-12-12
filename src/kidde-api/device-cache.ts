@@ -20,6 +20,7 @@ import {
   detectKinds,
   idOf,
   isOffline,
+  isSupported,
   sanitizeName,
   type KiddeDevice,
   type LocationInfo,
@@ -37,7 +38,11 @@ export interface CachedDevice {
   serialNumber?: string
   model?: string
   description: string
+  /** False on CO alarms without a smoke sensor; absent in caches from older versions */
+  hasSmoke?: boolean
   hasCo: boolean
+  /** Has an indoor air quality sensor */
+  hasIaq?: boolean
   locationId: string
   locationName: string
   batteryState?: string
@@ -59,12 +64,12 @@ export interface DeviceCache {
 
 const EMPTY: DeviceCache = { devices: [], locations: [], updatedAt: 0 }
 
-/** The settings-page summary of one smoke alarm, or undefined for anything else */
+/** The settings-page summary of one smoke or CO alarm, or undefined for anything else */
 export function cachedDeviceFrom(device: KiddeDevice, location: LocationInfo): CachedDevice | undefined {
   const id = idOf(device.id)
   if (!id) return undefined
   const kinds = detectKinds(device)
-  if (!kinds.smoke) return undefined
+  if (!isSupported(kinds)) return undefined
   const label = typeof device.label === 'string' ? device.label.trim() : ''
   return {
     id,
@@ -73,7 +78,9 @@ export function cachedDeviceFrom(device: KiddeDevice, location: LocationInfo): C
     serialNumber: typeof device.serial_number === 'string' ? device.serial_number : undefined,
     model: typeof device.model === 'string' ? device.model : undefined,
     description: describeModel(device, kinds),
+    hasSmoke: kinds.smoke,
     hasCo: kinds.co,
+    hasIaq: kinds.iaq,
     locationId: location.id,
     locationName: location.name,
     batteryState: batteryCategory(device) === 'absent' ? undefined : String(device.battery_state),

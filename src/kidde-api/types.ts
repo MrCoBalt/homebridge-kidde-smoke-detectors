@@ -46,8 +46,28 @@ export interface KiddeDevice {
   co_alarm?: boolean
   /** An interconnected (hardwired) alarm elsewhere is sounding for CO */
   hardwire_co?: boolean
+  /** Low-level CO warning, below the alarm threshold (COPDLQW) */
+  low_co_alarm?: boolean
   co_level?: number
   co_ppm?: number
+
+  /**
+   * Indoor air quality readings (COPDLQW). Each is an object such as
+   * {"value": 19.6, "status": "Good", "Unit": "C"}.
+   */
+  iaq?: unknown
+  iaq_temperature?: unknown
+  humidity?: unknown
+  tvoc?: unknown
+  /** {"score": 97, "category": "Good"} */
+  healthy_air?: unknown
+  overall_iaq_status?: string
+  /** "Learning" (or "Calibrating") while the air quality sensor calibrates after setup */
+  iaq_state?: string
+  /** Hours of calibration left: 48 after setup, counting down */
+  iaq_learn_countdown?: number
+  /** Non-zero when the air quality sensor reports a fault */
+  fault_iaq?: number
 
   battery_state?: string
   battery_level?: number
@@ -136,11 +156,23 @@ function capabilitySet(device: KiddeDevice): Set<string> | undefined {
 
 /** Models known to be smoke alarms, for documents without capability lists */
 const SMOKE_MODELS = new Set(['wifidetector', 'wifiiaqdetector', 'esswfac'])
+/**
+ * Models known to be CO + air quality alarms (no smoke sensor), by the name
+ * Kidde's cloud reports: "COPD-WF/AQ" is the COPDLQW (COPDLQW-CA in Canada)
+ */
+const CO_IAQ_MODELS = new Set(['copd-wf/aq'])
 
 /** What a device can sense, as far as this plugin is concerned */
 export interface DeviceKinds {
   smoke: boolean
   co: boolean
+  /** Indoor air quality: air quality rating, VOC, temperature, humidity */
+  iaq: boolean
+}
+
+/** Whether the plugin adds a device to HomeKit: it must sense smoke or CO */
+export function isSupported(kinds: DeviceKinds): boolean {
+  return kinds.smoke || kinds.co
 }
 
 /**
@@ -153,23 +185,62 @@ export interface DeviceKinds {
  * carries no capability list at all does the plugin fall back to the model
  * and to which alarm fields are present.
  *
- * Devices that are not smoke alarms (CO-only alarms, water leak sensors) get
- * smoke: false and are skipped by the platform.
+ * CO alarms without a smoke sensor (the COPDLQW, which Kidde reports as
+ * model "COPD-WF/AQ" with capabilities ["CO", "IAQ"])
+ * get smoke: false and co: true, and are added with a Carbon Monoxide Sensor
+ * as their main service. Devices that sense neither (water leak sensors)
+ * are skipped by the platform (see isSupported).
  */
 export function detectKinds(device: KiddeDevice): DeviceKinds {
   const caps = capabilitySet(device)
   if (caps) {
-    return { smoke: caps.has('smoke'), co: caps.has('co') }
+    return { smoke: caps.has('smoke'), co: caps.has('co'), iaq: caps.has('iaq') && hasIaqReadings(device) }
   }
   const model = typeof device.model === 'string' ? device.model.toLowerCase() : ''
+  if (CO_IAQ_MODELS.has(model)) return { smoke: false, co: true, iaq: hasIaqReadings(device) }
+  // Kidde documents share one schema, so a co_alarm field alone does not
+  // make a device a CO alarm: a smoke-only or non-alarm device can carry
+  // co_alarm: false. Without a capability list, CO is trusted only on a
+  // smoke model (as before) or a known CO model (above).
   const smoke = SMOKE_MODELS.has(model) || 'smoke_alarm' in device
-  return { smoke, co: smoke && 'co_alarm' in device }
+  return { smoke, co: smoke && 'co_alarm' in device, iaq: hasIaqReadings(device) }
+}
+
+/**
+ * Whether the document carries air quality readings in the shape this
+ * plugin reads (seen on COPDLQW). An IAQ capability alone is not
+ * enough: a model reporting its readings differently would otherwise get
+ * air quality sensors stuck at No Response.
+ */
+function hasIaqReadings(device: KiddeDevice): boolean {
+  return [device.iaq, device.iaq_temperature, device.humidity, device.tvoc].some(
+    (reading) => readingValue(reading) !== undefined,
+  )
+}
+
+/**
+ * Model numbers as printed on the box and shown in the Kidde app, for
+ * models whose cloud name is nothing like it. Kidde's data does not say
+ * which regional version an alarm is (COPDLQW or the Canadian COPDLQW-CA),
+ * so the shared model number is used.
+ */
+const RETAIL_MODEL_NUMBERS: Record<string, string> = {
+  'copd-wf/aq': 'COPDLQW',
+}
+
+/** The model as an owner knows it: the retail model number where known, else Kidde's model name */
+export function modelName(device: KiddeDevice): string | undefined {
+  if (typeof device.model !== 'string' || !device.model.trim()) return undefined
+  const model = device.model.trim()
+  return RETAIL_MODEL_NUMBERS[model.toLowerCase()] ?? model
 }
 
 /** Friendly description for the HomeKit Model field and the settings page */
 export function describeModel(device: KiddeDevice, kinds = detectKinds(device)): string {
-  const base = kinds.co ? 'Smart Smoke + CO Alarm' : 'Smart Smoke Alarm'
-  const model = typeof device.model === 'string' && device.model ? ` (${device.model})` : ''
+  const sensors = [kinds.smoke && 'Smoke', kinds.co && 'CO', kinds.iaq && 'Air Quality'].filter(Boolean)
+  const base = `Smart ${sensors.join(' + ') || 'Smoke'} Alarm`
+  const name = modelName(device)
+  const model = name ? ` (${name})` : ''
   // HomeKit truncates long Model strings; keep well under its 64 character limit
   return `${base}${model}`.slice(0, 64)
 }
@@ -259,6 +330,158 @@ export function coPpm(device: KiddeDevice): number | undefined {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
   }
   return undefined
+}
+
+/** The low-level CO warning (below the alarm threshold), logged but not an alert */
+export function isLowCoWarning(device: KiddeDevice): boolean {
+  return isFlagSet(device.low_co_alarm)
+}
+
+// --- Indoor air quality ------------------------------------------------------
+
+/** A reading object as Kidde sends it: {"value": 19.6, "status": "Good", "Unit": "C"} */
+function isReading(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** The numeric value of a reading object, or undefined */
+export function readingValue(reading: unknown): number | undefined {
+  if (!isReading(reading)) return undefined
+  const value = reading.value
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function readingField(reading: unknown, field: string): string | undefined {
+  if (!isReading(reading)) return undefined
+  const value = reading[field] ?? reading[field.toLowerCase()]
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+/** Temperature in degrees Celsius, converting a Fahrenheit reading */
+export function temperatureC(device: KiddeDevice): number | undefined {
+  const value = readingValue(device.iaq_temperature)
+  if (value === undefined) return undefined
+  const unit = readingField(device.iaq_temperature, 'Unit')?.toUpperCase()
+  const celsius = unit === 'F' || unit === '°F' ? ((value - 32) * 5) / 9 : value
+  return Math.round(celsius * 10) / 10
+}
+
+/** Relative humidity in percent */
+export function humidityPercent(device: KiddeDevice): number | undefined {
+  const value = readingValue(device.humidity)
+  return value === undefined || value < 0 || value > 100 ? undefined : value
+}
+
+/** Total volatile organic compounds, as Kidde reports them (ppb) */
+export function tvocPpb(device: KiddeDevice): number | undefined {
+  const value = readingValue(device.tvoc)
+  if (value === undefined || value < 0) return undefined
+  const unit = readingField(device.tvoc, 'Unit')?.toLowerCase()
+  return unit === undefined || unit === 'ppb' ? value : undefined
+}
+
+/**
+ * µg/m³ per ppb of TVOC. HomeKit's VOC Density is a mass concentration,
+ * Kidde reports a volume ratio, and no single factor is exact for a mix of
+ * compounds. This is the factor for a mean molar mass of 110 g/mol, the
+ * typical indoor mixture after Mølhave et al., as Kaiterra publishes it
+ * for its consumer sensors:
+ * https://support.kaiterra.com/kaiterra-tvoc-conversion-from-ppb-to-%C2%B5g/m
+ * The overall air quality rating is Kidde's own and does not depend on it.
+ */
+export const TVOC_UG_PER_M3_PER_PPB = 4.57
+
+/** TVOC as HomeKit's VOC Density (µg/m³) */
+export function vocDensity(device: KiddeDevice): number | undefined {
+  const ppb = tvocPpb(device)
+  return ppb === undefined ? undefined : Math.round(ppb * TVOC_UG_PER_M3_PER_PPB)
+}
+
+/** HomeKit's air quality scale, by name */
+export type AirQualityLevel = 'unknown' | 'excellent' | 'good' | 'fair' | 'inferior' | 'poor'
+
+const AIR_QUALITY_WORDS: Record<string, AirQualityLevel> = {
+  excellent: 'excellent',
+  good: 'good',
+  healthy: 'good',
+  fair: 'fair',
+  moderate: 'fair',
+  inferior: 'inferior',
+  unhealthy: 'inferior',
+  bad: 'inferior',
+  poor: 'poor',
+  'very poor': 'poor',
+  'very unhealthy': 'poor',
+  hazardous: 'poor',
+}
+
+/** The words the device uses for its overall air quality, most specific first */
+export function airQualityWord(device: KiddeDevice): string | undefined {
+  const candidates = [
+    device.overall_iaq_status,
+    readingField(device.iaq, 'status'),
+    readingField(device.healthy_air, 'category'),
+  ]
+  for (const word of candidates) {
+    if (typeof word === 'string' && word.trim()) return word.trim()
+  }
+  return undefined
+}
+
+/** Kidde's healthy air score, 0 (worst) to 100 (best) */
+export function healthyAirScore(device: KiddeDevice): number | undefined {
+  if (!isReading(device.healthy_air)) return undefined
+  const score = device.healthy_air.score
+  return typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : undefined
+}
+
+/**
+ * Overall air quality on HomeKit's scale. Kidde's own rating word decides;
+ * only a word the plugin does not know falls back to the healthy air
+ * score, and with neither the quality is unknown.
+ */
+export function airQualityLevel(device: KiddeDevice): AirQualityLevel {
+  const word = airQualityWord(device)
+  const mapped = word === undefined ? undefined : AIR_QUALITY_WORDS[word.toLowerCase()]
+  if (mapped) return mapped
+  const score = healthyAirScore(device)
+  if (score === undefined) return 'unknown'
+  if (score >= 90) return 'excellent'
+  if (score >= 70) return 'good'
+  if (score >= 50) return 'fair'
+  if (score >= 30) return 'inferior'
+  return 'poor'
+}
+
+/** Whether Kidde's rating word is one the plugin does not know (for a one-time log line) */
+export function isUnknownAirQualityWord(device: KiddeDevice): boolean {
+  const word = airQualityWord(device)
+  return word !== undefined && !(word.toLowerCase() in AIR_QUALITY_WORDS)
+}
+
+/** iaq_state values that mean the air quality sensor is still calibrating */
+const IAQ_LEARNING_STATES = new Set(['learning', 'calibrating'])
+
+/** Whether the air quality sensor is still calibrating after setup */
+export function isIaqLearning(device: KiddeDevice): boolean {
+  return typeof device.iaq_state === 'string' && IAQ_LEARNING_STATES.has(device.iaq_state.trim().toLowerCase())
+}
+
+/**
+ * Hours of calibration left. Kidde counts down from 48 (the Kidde app's
+ * "two days"): two real COPDLQW-CA alarms went from 48 to 2 in about 45
+ * hours.
+ */
+export function iaqLearnHoursLeft(device: KiddeDevice): number | undefined {
+  const hours = device.iaq_learn_countdown
+  return typeof hours === 'number' && Number.isFinite(hours) && hours >= 0 ? Math.round(hours) : undefined
+}
+
+/** Faults of the air quality sensor alone, shown on the air quality services */
+export function iaqFaultReasons(device: KiddeDevice): string[] {
+  const value: unknown = device.fault_iaq
+  const faulted = typeof value === 'number' ? Number.isFinite(value) && value !== 0 : isFlagSet(value)
+  return faulted ? [`air quality sensor fault (${JSON.stringify(value)})`] : []
 }
 
 // --- Battery ---------------------------------------------------------------

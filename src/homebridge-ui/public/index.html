@@ -4,7 +4,7 @@
   Every option lives in the standard Homebridge settings form, generated
   from config.schema.json and shown below this panel. This panel helps fill
   it in: it checks that the Kidde email and password work, and lists the
-  smoke alarms with a Show in HomeKit switch and an editable HomeKit name.
+  smoke and CO alarms with a Show in HomeKit switch and an editable HomeKit name.
   Those two controls write into the same standard "Device Settings" entries
   the form shows (devices[].name and devices[].hidden), so the form and the
   list always agree, and nothing is saved until the user clicks Save.
@@ -20,7 +20,7 @@
 </style>
 
 <div class="card card-body mb-3">
-  <h5 class="card-title mb-1">Your Smoke Alarms</h5>
+  <h5 class="card-title mb-1">Your Kidde Alarms</h5>
   <p class="text-muted small mb-2">
     Enter your Kidde email and password in the form below, then use
     <strong>Sign In &amp; Find Alarms</strong>. Choose which alarms to show in HomeKit and what
@@ -278,9 +278,9 @@
         render();
 
         const count = listing.devices.length;
-        const parts = [`Signed in. Found ${count} smoke alarm${count === 1 ? '' : 's'}.`];
+        const parts = [`Signed in. Found ${count} smoke or CO alarm${count === 1 ? '' : 's'}.`];
         if (result.otherDevices > 0) {
-          parts.push(`${result.otherDevices} other Kidde device(s) are not smoke alarms and are not added.`);
+          parts.push(`${result.otherDevices} other Kidde device(s) are not smoke or CO alarms and are not added.`);
         }
         if (result.failedLocations && result.failedLocations.length > 0) {
           parts.push('Could not read: ' + result.failedLocations.join('; ') + '.');
