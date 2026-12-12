@@ -192,6 +192,7 @@ This plugin builds on the reverse-engineering work of the Kidde HomeSafe communi
 - **[@tache](https://github.com/tache)** and contributors: [homeassistant-kidde](https://github.com/tache/homeassistant-kidde), whose device data, wiki and issue history document the models and fields this plugin relies on
 - **[@sjodin](https://github.com/sjodin)**: [homebridge-kidde](https://github.com/sjodin/homebridge-kidde), the first Homebridge plugin for Kidde HomeSafe
 - **[luxardolabs](https://github.com/luxardolabs)**: [kidde-collector](https://github.com/luxardolabs/kidde-collector), for its notes on session handling and offline devices
+- **[@MrCoBalt](https://github.com/MrCoBalt)**: support for the Smart CO Alarm with Indoor Air Quality Monitor (COPDLQW), built and tested on real alarms
 
 Kidde and HomeSafe are trademarks of their respective owners. This project is not affiliated with or endorsed by Kidde.
 

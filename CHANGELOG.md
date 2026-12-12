@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2026-12-12)
+
+CO alarm support, contributed by MrCoBalt (#2). Thank you!
 
 - Kidde CO alarms without a smoke sensor are now added instead of skipped. The Smart CO Alarm with Indoor Air Quality Monitor (COPDLQW, and COPDLQW-CA in Canada; Kidde's cloud reports it as `COPD-WF/AQ`) appears with a Carbon Monoxide Sensor as its main service, plus Air Quality (Kidde's rating and VOC density), Temperature and Humidity Sensors. It shows as "Smart CO + Air Quality Alarm (COPDLQW)" on the settings page and in HomeKit, using the model number owners know rather than Kidde's cloud name. Checked against two real COPDLQW-CA alarms.
 - A COPDLQW's low-level CO warning, below the alarm threshold, is logged but does not raise a HomeKit CO alert. A fault of the air quality sensor shows on the air quality sensors only, never on the CO sensor, and an air quality rating the plugin does not know falls back to Kidde's healthy air score and is logged once. While the air quality sensor calibrates after setup (Learning or Calibrating, for two days), the log says how many hours are left.
